@@ -122,7 +122,8 @@ procedure ApplyLODDetailMode(const mode: integer; var lod4, lod8, lod16, lod32: 
         A B C D -> A A B D
         A - C D -> A A A D
 
-    If LOD4 is missing, Extended +1 does not invent a nearer-detail source.
+    LOD4->LOD8 and LOD8->LOD16 promotion are independent. If LOD8 is missing,
+    LOD16 falls back to the promoted LOD4 source when available.
 }
 var
     oldLod4, oldLod8: string;
@@ -138,13 +139,13 @@ begin
     end;
 
     if mode = LOD_DETAIL_EXTENDED1 then begin
-        if oldLod4 = '' then Exit;
-
-        lod8 := oldLod4;
+        // Promote each band independently from the original resolved values.
+        if oldLod4 <> '' then
+            lod8 := oldLod4;
 
         if oldLod8 <> '' then
             lod16 := oldLod8
-        else
+        else if oldLod4 <> '' then
             lod16 := oldLod4;
     end;
 end;
