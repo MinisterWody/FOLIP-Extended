@@ -96,16 +96,20 @@ A B - D -> A A B D
 A - - D -> A A A D
 ```
 
-If LOD4 is absent, Extended must not invent a replacement from a farther level.
+The two promotions are independent:
+
+- LOD4 can promote into LOD8 when LOD4 exists.
+- The original LOD8 can promote into LOD16 even when LOD4 is absent.
+- If original LOD8 is missing but LOD4 exists, LOD16 falls back to LOD4.
 
 Examples:
 
 ```text
-- B C D -> - B C D
+- B C D -> - B B D
 - - C D -> - - C D
 ```
 
-The feature is detail promotion, not generic level filling.
+The feature never promotes a farther/less-detailed level inward; it only pushes an existing nearer level outward.
 
 ### 4.4 Future modes
 
@@ -160,14 +164,13 @@ case mode of
 
   LOD_DETAIL_EXTENDED1:
     begin
-      if old4 <> '' then begin
+      if old4 <> '' then
         lod8 := old4;
 
-        if old8 <> '' then
-          lod16 := old8
-        else
-          lod16 := old4;
-      end;
+      if old8 <> '' then
+        lod16 := old8
+      else if old4 <> '' then
+        lod16 := old4;
     end;
 end;
 ```
