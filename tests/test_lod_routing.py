@@ -61,8 +61,11 @@ def resolve_rank(state, target, route):
     if behavior(route) == BEHAVIOR_FILL:
         return own if own >= 0 else source
 
-    # Replace prefers the routed source but never deletes a valid target.
-    return source if source >= 0 else own
+    # For UI consistency, a Replace route with no available source is treated
+    # as unresolved. Runtime application preserves the target and then applies
+    # a monotonic safety clamp; that fallback must not make a logically valid
+    # route disappear from the selector.
+    return source
 
 
 def route_compatible_with_target(target, route):
@@ -91,34 +94,47 @@ def triple_is_valid(r8, r16, r32):
     )
 
 
-def apply_route(target_value, route, originals):
+def apply_route(target_level, target_value, route, originals):
     if route == NORMAL:
-        return target_value
+        return target_value, target_level if target_value else -1
 
     src = source_level(route)
     source_value = ""
+    source_rank = -1
 
     while src >= 0:
         if originals[src]:
             source_value = originals[src]
+            source_rank = src
             break
         src -= 1
 
     if behavior(route) == BEHAVIOR_FILL:
-        return target_value or source_value
+        if target_value:
+            return target_value, target_level
+        return source_value, source_rank
 
-    return source_value or target_value
+    # Runtime Replace preserves an existing target if no routed source exists.
+    if source_value:
+        return source_value, source_rank
+    return target_value, target_level if target_value else -1
 
 
 def apply_routes(r8, r16, r32, lod4="", lod8="", lod16="", lod32=""):
     originals = [lod4, lod8, lod16, lod32]
 
-    return (
-        lod4,
-        apply_route(lod8, r8, originals),
-        apply_route(lod16, r16, originals),
-        apply_route(lod32, r32, originals),
-    )
+    out8, rank8 = apply_route(1, lod8, r8, originals)
+    out16, rank16 = apply_route(2, lod16, r16, originals)
+
+    # Missing-source preservation must never create a detail inversion.
+    if rank8 >= 0 and rank16 >= 0 and rank16 < rank8:
+        out16, rank16 = out8, rank8
+
+    out32, rank32 = apply_route(3, lod32, r32, originals)
+    if rank16 >= 0 and rank32 >= 0 and rank32 < rank16:
+        out32, rank32 = out16, rank16
+
+    return lod4, out8, out16, out32
 
 
 def allowed_routes(target, previous_target, previous_route):
@@ -197,6 +213,22 @@ def test_replace_does_not_delete_target_when_no_source_exists():
     )
 
 
+def test_missing_source_preservation_is_safely_clamped_at_runtime():
+    # This is one of the explicitly requested valid configurations:
+    # LOD8 <- LOD4, LOD16 <- LOD4, LOD32 <- LOD8.
+    #
+    # If LOD4 is absent while LOD8/LOD16 exist, Replace preserves those
+    # original targets. LOD32 would otherwise jump back to the more detailed
+    # LOD8 source, so runtime clamping keeps it at the LOD16 result.
+    assert triple_is_valid(REPLACE4, REPLACE4, REPLACE8)
+    assert apply_routes(REPLACE4, REPLACE4, REPLACE8, "", "B", "C", "") == (
+        "",
+        "B",
+        "C",
+        "C",
+    )
+
+
 def test_exact_number_of_monotonic_route_triples():
     valid = []
 
@@ -208,7 +240,7 @@ def test_exact_number_of_monotonic_route_triples():
         if triple_is_valid(r8, r16, r32):
             valid.append((r8, r16, r32))
 
-    assert len(valid) == 41
+    assert len(valid) == 43
 
 
 def test_cascading_selectors_reach_every_valid_triple_and_no_invalid_triple():
@@ -230,7 +262,7 @@ def test_cascading_selectors_reach_every_valid_triple_and_no_invalid_triple():
     }
 
     assert reachable == expected
-    assert len(reachable) == 41
+    assert len(reachable) == 43
 
 
 def test_clamping_preserves_behavior_and_moves_to_nearest_less_detailed_source():
@@ -290,6 +322,7 @@ def run_all_tests():
     test_maximum_detail()
     test_fill_missing_chain()
     test_replace_does_not_delete_target_when_no_source_exists()
+    test_missing_source_preservation_is_safely_clamped_at_runtime()
     test_exact_number_of_monotonic_route_triples()
     test_cascading_selectors_reach_every_valid_triple_and_no_invalid_triple()
     test_clamping_preserves_behavior_and_moves_to_nearest_less_detailed_source()
