@@ -69,7 +69,7 @@ Convenience presets populate the same routing engine:
 | Extended +1 | Replace with LOD4 | Replace with LOD8 | Normal |
 | Maximum Detail | Replace with LOD4 | Replace with LOD4 | Replace with LOD4 |
 
-The cascading selectors currently expose all **41** monotonic route triples out of 105 raw combinations.
+The cascading selectors currently expose all **43** coherent route triples out of 105 raw combinations. Missing-source edge cases are handled by a runtime monotonic safety clamp rather than hiding valid route choices.
 
 ## Architecture
 
