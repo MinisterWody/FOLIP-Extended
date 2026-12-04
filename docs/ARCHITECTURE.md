@@ -3,7 +3,7 @@
 **Status:** working design  
 **Research baseline:** FOLIP 8.1 / `FOLIP-xEdit-Script` commit `df201f044530c8e464b607696ad7d98ed5703a29` (2026-11-22)
 
-> **Configuration update — 2026-12-04:** the fixed-mode UI and `ApplyLODDetailMode` design in this document has been superseded by the generic cascading routing architecture in `ROUTING_UI_DESIGN.md`. The FOLIP integration point, rule-resolution analysis, fake-static behavior, material/TexGen flow, MultiRefLOD boundaries and performance analysis remain applicable.
+> **Configuration update — 2026-12-04:** the fixed-mode UI and `ApplyLODDetailMode` design in this document has been superseded by the cascading LOD8/LOD16 routing architecture in `ROUTING_UI_DESIGN.md`. Configurable LOD32 routing has been removed; Level3 remains exactly as resolved by normal FOLIP behavior. The FOLIP integration point, rule-resolution analysis, fake-static behavior, material/TexGen flow, MultiRefLOD boundaries and performance analysis remain applicable.
 
 ## 1. Purpose
 
@@ -125,13 +125,15 @@ These are intentionally out of scope for the first implementation.
 
 ## 5. LOD32 policy
 
-LOD32 / Level3 must remain untouched in v1.
+LOD32 / Level3 is outside the FOLIP Extended routing system and must remain untouched.
+
+The script preserves the original FOLIP-resolved LOD32 path exactly. There is no LOD32 selector, route setting or preset behavior.
 
 Reasons:
 
-- ordinary runtime object LOD is primarily LOD4/LOD8/LOD16;
-- Level3 has special/map-oriented uses;
-- shifting it would significantly increase farthest-distance geometry cost;
+- the current project scope is improving LOD8 and LOD16 behavior;
+- Level3 coverage and resource design require separate research;
+- shifting LOD32 would significantly increase farthest-distance geometry cost;
 - leaving it unchanged reduces compatibility risk.
 
 ## 6. Core implementation
@@ -584,7 +586,7 @@ Avoid broad formatting/refactoring of upstream code.
 - Normal mode matches upstream behavior.
 - Force Missing LOD8 matches upstream behavior.
 - Extended +1 passes the fallback matrix.
-- LOD32 remains untouched in the Normal / Extended +1 presets unless the user explicitly selects a valid LOD32 route.
+- LOD32 remains untouched for every FOLIP Extended route and preset.
 - No NIF duplication/renaming is required.
 - No new texture system is introduced.
 - Promoted paths are visible to change detection and material processing.
