@@ -650,7 +650,18 @@ end;
 procedure LODPresetChanged(Sender: TObject);
 begin
     if bUpdatingLODRouting then Exit;
-    if cbLODPreset.ItemIndex = LOD_PRESET_CUSTOM then Exit;
+
+    // "Custom" is a display state, not an action. If selected manually,
+    // immediately restore the preset name implied by the current routes.
+    if cbLODPreset.ItemIndex = LOD_PRESET_CUSTOM then begin
+        bUpdatingLODRouting := True;
+        try
+            UpdateLODPresetSelection;
+        finally
+            bUpdatingLODRouting := False;
+        end;
+        Exit;
+    end;
 
     ApplyLODPreset(cbLODPreset.ItemIndex);
     RefreshAllLODRoutingControls;
