@@ -256,3 +256,21 @@ def test_presets_are_all_valid():
     }
 
     assert all(triple_is_valid(*routes) for routes in presets.values())
+
+
+def run_all_tests():
+    test_legacy_force_lod8_mapping()
+    test_current_extended_plus_one_mapping_is_preserved()
+    test_sources_are_original_not_already_remapped_outputs()
+    test_maximum_detail()
+    test_fill_missing_chain()
+    test_replace_does_not_delete_target_when_no_source_exists()
+    test_exact_number_of_monotonic_route_triples()
+    test_cascading_selectors_reach_every_valid_triple_and_no_invalid_triple()
+    test_clamping_preserves_behavior_and_moves_to_nearest_less_detailed_source()
+    test_presets_are_all_valid()
+
+
+if __name__ == "__main__":
+    run_all_tests()
+    print("LOD routing reference tests passed.")
