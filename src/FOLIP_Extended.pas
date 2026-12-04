@@ -31,7 +31,7 @@ var
 
     iFolipMasterFile, iFolipPluginFile, iCurrentPlugin: IwbFile;
 
-    uiScale, iSleepTime, iLODDetailMode, iLOD8Route, iLOD16Route, iLOD32Route: integer;
+    uiScale, iSleepTime, iLODDetailMode, iLOD8Route, iLOD16Route: integer;
 
     sFolipPluginFileName, sFolipAfterGenerationPluginFileName, sEnableParentFormidExclusions, sIgnoredWorldspaces, sIgnoredPlugins, pluginFileNameHere: string;
 
@@ -45,8 +45,8 @@ var
 
     btnRuleOk, btnRuleCancel: TButton;
 
-    cbLODPreset, cbLOD8Route, cbLOD16Route, cbLOD32Route: TComboBox;
-    slLOD8RouteCodes, slLOD16RouteCodes, slLOD32RouteCodes: TStringList;
+    cbLODPreset, cbLOD8Route, cbLOD16Route: TComboBox;
+    slLOD8RouteCodes, slLOD16RouteCodes: TStringList;
     bUpdatingLODRouting: Boolean;
 
 const
@@ -61,8 +61,6 @@ const
     LOD_ROUTE_REPLACE4 = 2;
     LOD_ROUTE_FILL8 = 3;
     LOD_ROUTE_REPLACE8 = 4;
-    LOD_ROUTE_FILL16 = 5;
-    LOD_ROUTE_REPLACE16 = 6;
 
     LOD_ROUTE_BEHAVIOR_NORMAL = 0;
     LOD_ROUTE_BEHAVIOR_FILL = 1;
@@ -309,7 +307,6 @@ procedure NormalizeLODRoutes;
 begin
     iLOD8Route := BestValidLODRoute(1, 0, LOD_ROUTE_NORMAL, iLOD8Route);
     iLOD16Route := BestValidLODRoute(2, 1, iLOD8Route, iLOD16Route);
-    iLOD32Route := BestValidLODRoute(3, 2, iLOD16Route, iLOD32Route);
 end;
 
 function OriginalLODSourceForRoute(
@@ -386,12 +383,12 @@ begin
 end;
 
 procedure ApplyLODRouting(
-    const route8, route16, route32: integer;
+    const route8, route16: integer;
     var lod4, lod8, lod16, lod32: string
 );
 var
     oldLod4, oldLod8, oldLod16, oldLod32: string;
-    rank8, rank16, rank32: integer;
+    rank8, rank16: integer;
 begin
     oldLod4 := lod4;
     oldLod8 := lod8;
@@ -414,41 +411,29 @@ begin
         rank16 := rank8;
     end;
 
-    rank32 := ApplyLODRouteToTarget(
-        3, route32, oldLod4, oldLod8, oldLod16, oldLod32, lod32
-    );
-
-    if (rank16 >= 0) and (rank32 >= 0) and (rank32 < rank16) then begin
-        lod32 := lod16;
-        rank32 := rank16;
-    end;
+    // LOD32 is intentionally not routed by FOLIP Extended. Preserve the
+    // original FOLIP-resolved Level3 assignment unchanged.
 end;
 
 function LODPresetForRoutes: integer;
 begin
     if (iLOD8Route = LOD_ROUTE_NORMAL)
-        and (iLOD16Route = LOD_ROUTE_NORMAL)
-        and (iLOD32Route = LOD_ROUTE_NORMAL) then
+        and (iLOD16Route = LOD_ROUTE_NORMAL) then
         Result := LOD_PRESET_NORMAL
     else if (iLOD8Route = LOD_ROUTE_FILL4)
-        and (iLOD16Route = LOD_ROUTE_NORMAL)
-        and (iLOD32Route = LOD_ROUTE_NORMAL) then
+        and (iLOD16Route = LOD_ROUTE_NORMAL) then
         Result := LOD_PRESET_FORCE8
     else if (iLOD8Route = LOD_ROUTE_FILL4)
-        and (iLOD16Route = LOD_ROUTE_FILL8)
-        and (iLOD32Route = LOD_ROUTE_FILL16) then
+        and (iLOD16Route = LOD_ROUTE_FILL8) then
         Result := LOD_PRESET_FILL_CHAIN
     else if (iLOD8Route = LOD_ROUTE_REPLACE4)
-        and (iLOD16Route = LOD_ROUTE_NORMAL)
-        and (iLOD32Route = LOD_ROUTE_NORMAL) then
+        and (iLOD16Route = LOD_ROUTE_NORMAL) then
         Result := LOD_PRESET_EXTENDED8
     else if (iLOD8Route = LOD_ROUTE_REPLACE4)
-        and (iLOD16Route = LOD_ROUTE_REPLACE8)
-        and (iLOD32Route = LOD_ROUTE_NORMAL) then
+        and (iLOD16Route = LOD_ROUTE_REPLACE8) then
         Result := LOD_PRESET_EXTENDED1
     else if (iLOD8Route = LOD_ROUTE_REPLACE4)
-        and (iLOD16Route = LOD_ROUTE_REPLACE4)
-        and (iLOD32Route = LOD_ROUTE_REPLACE4) then
+        and (iLOD16Route = LOD_ROUTE_REPLACE4) then
         Result := LOD_PRESET_MAXIMUM
     else
         Result := LOD_PRESET_CUSTOM;
@@ -461,37 +446,31 @@ begin
             begin
                 iLOD8Route := LOD_ROUTE_NORMAL;
                 iLOD16Route := LOD_ROUTE_NORMAL;
-                iLOD32Route := LOD_ROUTE_NORMAL;
             end;
         LOD_PRESET_FORCE8:
             begin
                 iLOD8Route := LOD_ROUTE_FILL4;
                 iLOD16Route := LOD_ROUTE_NORMAL;
-                iLOD32Route := LOD_ROUTE_NORMAL;
             end;
         LOD_PRESET_FILL_CHAIN:
             begin
                 iLOD8Route := LOD_ROUTE_FILL4;
                 iLOD16Route := LOD_ROUTE_FILL8;
-                iLOD32Route := LOD_ROUTE_FILL16;
             end;
         LOD_PRESET_EXTENDED8:
             begin
                 iLOD8Route := LOD_ROUTE_REPLACE4;
                 iLOD16Route := LOD_ROUTE_NORMAL;
-                iLOD32Route := LOD_ROUTE_NORMAL;
             end;
         LOD_PRESET_EXTENDED1:
             begin
                 iLOD8Route := LOD_ROUTE_REPLACE4;
                 iLOD16Route := LOD_ROUTE_REPLACE8;
-                iLOD32Route := LOD_ROUTE_NORMAL;
             end;
         LOD_PRESET_MAXIMUM:
             begin
                 iLOD8Route := LOD_ROUTE_REPLACE4;
                 iLOD16Route := LOD_ROUTE_REPLACE4;
-                iLOD32Route := LOD_ROUTE_REPLACE4;
             end;
     end;
 
@@ -585,9 +564,6 @@ begin
         PopulateLODRouteCombo(cbLOD16Route, slLOD16RouteCodes, 2, 1, iLOD8Route, iLOD16Route);
         iLOD16Route := SelectedLODRoute(cbLOD16Route, slLOD16RouteCodes, LOD_ROUTE_NORMAL);
 
-        PopulateLODRouteCombo(cbLOD32Route, slLOD32RouteCodes, 3, 2, iLOD16Route, iLOD32Route);
-        iLOD32Route := SelectedLODRoute(cbLOD32Route, slLOD32RouteCodes, LOD_ROUTE_NORMAL);
-
         UpdateLODPresetSelection;
     finally
         bUpdatingLODRouting := False;
@@ -606,10 +582,6 @@ begin
         PopulateLODRouteCombo(cbLOD16Route, slLOD16RouteCodes, 2, 1, iLOD8Route, iLOD16Route);
         iLOD16Route := SelectedLODRoute(cbLOD16Route, slLOD16RouteCodes, LOD_ROUTE_NORMAL);
 
-        iLOD32Route := BestValidLODRoute(3, 2, iLOD16Route, iLOD32Route);
-        PopulateLODRouteCombo(cbLOD32Route, slLOD32RouteCodes, 3, 2, iLOD16Route, iLOD32Route);
-        iLOD32Route := SelectedLODRoute(cbLOD32Route, slLOD32RouteCodes, LOD_ROUTE_NORMAL);
-
         UpdateLODPresetSelection;
     finally
         bUpdatingLODRouting := False;
@@ -621,23 +593,6 @@ begin
     if bUpdatingLODRouting then Exit;
 
     iLOD16Route := SelectedLODRoute(cbLOD16Route, slLOD16RouteCodes, LOD_ROUTE_NORMAL);
-
-    bUpdatingLODRouting := True;
-    try
-        iLOD32Route := BestValidLODRoute(3, 2, iLOD16Route, iLOD32Route);
-        PopulateLODRouteCombo(cbLOD32Route, slLOD32RouteCodes, 3, 2, iLOD16Route, iLOD32Route);
-        iLOD32Route := SelectedLODRoute(cbLOD32Route, slLOD32RouteCodes, LOD_ROUTE_NORMAL);
-        UpdateLODPresetSelection;
-    finally
-        bUpdatingLODRouting := False;
-    end;
-end;
-
-procedure LOD32RouteChanged(Sender: TObject);
-begin
-    if bUpdatingLODRouting then Exit;
-
-    iLOD32Route := SelectedLODRoute(cbLOD32Route, slLOD32RouteCodes, LOD_ROUTE_NORMAL);
 
     bUpdatingLODRouting := True;
     try
@@ -780,7 +735,6 @@ begin
                 if joUserSettings.S['LOD8Route'] <> '' then begin
                     iLOD8Route := StrToInt(Fallback(joUserSettings.S['LOD8Route'], '0'));
                     iLOD16Route := StrToInt(Fallback(joUserSettings.S['LOD16Route'], '0'));
-                    iLOD32Route := StrToInt(Fallback(joUserSettings.S['LOD32Route'], '0'));
                 end
                 else begin
                     // Migrate old FOLIP Extended mode settings and upstream ForceLOD8.
@@ -797,19 +751,16 @@ begin
                             begin
                                 iLOD8Route := LOD_ROUTE_FILL4;
                                 iLOD16Route := LOD_ROUTE_NORMAL;
-                                iLOD32Route := LOD_ROUTE_NORMAL;
                             end;
                         LOD_DETAIL_EXTENDED1:
                             begin
                                 iLOD8Route := LOD_ROUTE_REPLACE4;
                                 iLOD16Route := LOD_ROUTE_REPLACE8;
-                                iLOD32Route := LOD_ROUTE_NORMAL;
                             end;
                     else
                         begin
                             iLOD8Route := LOD_ROUTE_NORMAL;
                             iLOD16Route := LOD_ROUTE_NORMAL;
-                            iLOD32Route := LOD_ROUTE_NORMAL;
                         end;
                     end;
                 end;
@@ -848,7 +799,6 @@ begin
             iLODDetailMode := LOD_DETAIL_NORMAL;
             iLOD8Route := LOD_ROUTE_NORMAL;
             iLOD16Route := LOD_ROUTE_NORMAL;
-            iLOD32Route := LOD_ROUTE_NORMAL;
             bIgnoreNoLOD := False;
 
             bMakeMissingMaterials := True;
@@ -974,7 +924,8 @@ begin
         // New generic routing settings.
         joUserSettings.S['LOD8Route'] := IntToStr(iLOD8Route);
         joUserSettings.S['LOD16Route'] := IntToStr(iLOD16Route);
-        joUserSettings.S['LOD32Route'] := IntToStr(iLOD32Route);
+        if joUserSettings.S['LOD32Route'] <> '' then
+            joUserSettings.Delete('LOD32Route');
 
         // Legacy compatibility keys.
         joUserSettings.S['ForceLOD8'] := BoolToStr(bForceLOD8);
@@ -1148,7 +1099,6 @@ var
 begin
     slLOD8RouteCodes := TStringList.Create;
     slLOD16RouteCodes := TStringList.Create;
-    slLOD32RouteCodes := TStringList.Create;
 
     frm := TForm.Create(nil);
     try
@@ -1215,7 +1165,7 @@ begin
         gbRouting.Left := 520;
         gbRouting.Top := 18;
         gbRouting.Width := 270;
-        gbRouting.Height := 178;
+        gbRouting.Height := 146;
         gbRouting.Caption := 'Object LOD Routing';
 
         CreateLabel(gbRouting, 12, 30, 'Preset:');
@@ -1259,17 +1209,6 @@ begin
         cbLOD16Route.Hint := 'Only routes that remain consistent with the selected LOD8 policy are shown.';
         cbLOD16Route.ShowHint := True;
 
-        CreateLabel(gbRouting, 12, 126, 'LOD32:');
-        cbLOD32Route := TComboBox.Create(gbRouting);
-        cbLOD32Route.Parent := gbRouting;
-        cbLOD32Route.Left := 72;
-        cbLOD32Route.Top := 122;
-        cbLOD32Route.Width := 180;
-        cbLOD32Route.Style := csDropDownList;
-        cbLOD32Route.DropDownCount := 7;
-        cbLOD32Route.OnChange := LOD32RouteChanged;
-        cbLOD32Route.Hint := 'Only routes that remain consistent with the selected LOD16 policy are shown.';
-        cbLOD32Route.ShowHint := True;
 
         edSleepTime := TEdit.Create(gbOptions);
         edSleepTime.Parent := gbOptions;
@@ -1420,7 +1359,6 @@ begin
         bFakeStatics := chkFakeStatics.Checked;
         iLOD8Route := SelectedLODRoute(cbLOD8Route, slLOD8RouteCodes, LOD_ROUTE_NORMAL);
         iLOD16Route := SelectedLODRoute(cbLOD16Route, slLOD16RouteCodes, LOD_ROUTE_NORMAL);
-        iLOD32Route := SelectedLODRoute(cbLOD32Route, slLOD32RouteCodes, LOD_ROUTE_NORMAL);
         NormalizeLODRoutes;
         iLODDetailMode := LegacyLODDetailModeForRoutes;
         bForceLOD8 := iLODDetailMode = LOD_DETAIL_FORCE8;
@@ -1434,18 +1372,15 @@ begin
         bForceRasterize := chkForceRasterize.Checked;
 
         AddMessage('FOLIP Extended LOD Routing: LOD8=' + LODRouteName(iLOD8Route)
-            + ', LOD16=' + LODRouteName(iLOD16Route)
-            + ', LOD32=' + LODRouteName(iLOD32Route));
+            + ', LOD16=' + LODRouteName(iLOD16Route));
 
     finally
         frm.Free;
         slLOD8RouteCodes.Free;
         slLOD16RouteCodes.Free;
-        slLOD32RouteCodes.Free;
         cbLODPreset := nil;
         cbLOD8Route := nil;
         cbLOD16Route := nil;
-        cbLOD32Route := nil;
     end;
 end;
 
@@ -5546,7 +5481,7 @@ begin
     end;
 
     // FOLIP Extended: route the fully resolved original LOD paths once, centrally.
-    ApplyLODRouting(iLOD8Route, iLOD16Route, iLOD32Route, lod4, lod8, lod16, lod32);
+    ApplyLODRouting(iLOD8Route, iLOD16Route, lod4, lod8, lod16, lod32);
 
     if lod4 <> olod4 then hasChanged := True
     else if lod8 <> olod8 then hasChanged := True
