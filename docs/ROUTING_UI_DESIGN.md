@@ -63,8 +63,12 @@ This preserves the already-tested Extended +1 behavior.
 
 If no eligible source exists:
 
-- `Always use LODx` preserves the target's normal resolved value.
+- `Always use LODx` preserves the target's normal resolved value at runtime rather than deleting valid upstream data.
 - `Use LODx if missing` leaves a missing target missing.
+
+For **UI consistency filtering**, a Replace route with no available source is treated as unresolved rather than target-preserving. This prevents a rare missing-source edge case from incorrectly hiding an otherwise coherent route such as `LOD8<-LOD4, LOD16<-LOD4, LOD32<-LOD8`.
+
+After runtime routing, an adjacent-band safety clamp ensures that target preservation can never create an actual detail inversion. If a farther resolved band becomes more detailed than the nearer band only because a requested source was absent, the farther band reuses the nearer band's resolved mesh.
 
 ## Route encoding
 
@@ -295,7 +299,7 @@ ApplyLODRouting(
 
 The function snapshots all four already-resolved paths before applying any route.
 
-Each route reads only from the snapshots.
+Each route reads only from the snapshots during normal routing. A final adjacent-band safety clamp may reuse the already-resolved nearer output only when missing-source preservation would otherwise create a detail inversion.
 
 The call remains at the existing convergence point:
 
@@ -335,11 +339,11 @@ LOD32: 7 candidates
 
 For each triple, simulate all 16 availability states and classify it as monotonic or inconsistent.
 
-The reference implementation currently yields **41 monotonic route triples** under these semantics.
+The reference implementation currently yields **43 monotonic route triples** under these semantics.
 
 Then verify:
 
-- all 41 valid triples can be reached through cascading selectors;
+- all 43 valid triples can be reached through cascading selectors;
 - no inconsistent triple can be produced;
 - clamping always returns a valid triple;
 - every preset is valid.
