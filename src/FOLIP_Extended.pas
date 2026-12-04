@@ -248,10 +248,11 @@ begin
             Result := sourceRank;
     end
     else begin
-        if sourceRank >= 0 then
-            Result := sourceRank
-        else
-            Result := ownRank;
+        // UI consistency evaluates routing intent. If a Replace source and all
+        // of its more-detailed fallbacks are absent, treat this band as
+        // unresolved here. Runtime application preserves existing target data
+        // and applies a monotonic safety clamp separately.
+        Result := sourceRank;
     end;
 end;
 
@@ -313,12 +314,14 @@ end;
 
 function OriginalLODSourceForRoute(
     const route: integer;
-    const oldLod4, oldLod8, oldLod16, oldLod32: string
+    const oldLod4, oldLod8, oldLod16, oldLod32: string;
+    var sourceRank: integer
 ): string;
 var
     sourceLevel: integer;
 begin
     Result := '';
+    sourceRank := -1;
     if route = LOD_ROUTE_NORMAL then Exit;
 
     sourceLevel := LODRouteSourceLevel(route);
@@ -330,29 +333,56 @@ begin
             3: Result := oldLod32;
         end;
 
-        if Result <> '' then Exit;
+        if Result <> '' then begin
+            sourceRank := sourceLevel;
+            Exit;
+        end;
         sourceLevel := sourceLevel - 1;
     end;
 end;
 
-procedure ApplyLODRouteToTarget(
-    const route: integer;
+function ApplyLODRouteToTarget(
+    const targetLevel, route: integer;
     const oldLod4, oldLod8, oldLod16, oldLod32: string;
     var targetValue: string
-);
+): integer;
 var
     sourceValue: string;
+    sourceRank: integer;
 begin
-    if route = LOD_ROUTE_NORMAL then Exit;
+    if route = LOD_ROUTE_NORMAL then begin
+        if targetValue <> '' then
+            Result := targetLevel
+        else
+            Result := -1;
+        Exit;
+    end;
 
-    sourceValue := OriginalLODSourceForRoute(route, oldLod4, oldLod8, oldLod16, oldLod32);
+    sourceValue := OriginalLODSourceForRoute(
+        route, oldLod4, oldLod8, oldLod16, oldLod32, sourceRank
+    );
 
     if LODRouteBehavior(route) = LOD_ROUTE_BEHAVIOR_FILL then begin
-        if (targetValue = '') and (sourceValue <> '') then
-            targetValue := sourceValue;
-    end
-    else if sourceValue <> '' then
+        if targetValue <> '' then begin
+            Result := targetLevel;
+            Exit;
+        end;
+
         targetValue := sourceValue;
+        Result := sourceRank;
+        Exit;
+    end;
+
+    // Replace prefers the routed source. If no routed source exists, preserve
+    // an existing target rather than deleting valid upstream data.
+    if sourceValue <> '' then begin
+        targetValue := sourceValue;
+        Result := sourceRank;
+    end
+    else if targetValue <> '' then
+        Result := targetLevel
+    else
+        Result := -1;
 end;
 
 procedure ApplyLODRouting(
@@ -361,15 +391,37 @@ procedure ApplyLODRouting(
 );
 var
     oldLod4, oldLod8, oldLod16, oldLod32: string;
+    rank8, rank16, rank32: integer;
 begin
     oldLod4 := lod4;
     oldLod8 := lod8;
     oldLod16 := lod16;
     oldLod32 := lod32;
 
-    ApplyLODRouteToTarget(route8, oldLod4, oldLod8, oldLod16, oldLod32, lod8);
-    ApplyLODRouteToTarget(route16, oldLod4, oldLod8, oldLod16, oldLod32, lod16);
-    ApplyLODRouteToTarget(route32, oldLod4, oldLod8, oldLod16, oldLod32, lod32);
+    rank8 := ApplyLODRouteToTarget(
+        1, route8, oldLod4, oldLod8, oldLod16, oldLod32, lod8
+    );
+
+    rank16 := ApplyLODRouteToTarget(
+        2, route16, oldLod4, oldLod8, oldLod16, oldLod32, lod16
+    );
+
+    // A missing requested source can make Replace preserve a normal target.
+    // If that exceptional fallback would invert detail with the nearer band,
+    // clamp to the nearer band's already-safe resolved mesh.
+    if (rank8 >= 0) and (rank16 >= 0) and (rank16 < rank8) then begin
+        lod16 := lod8;
+        rank16 := rank8;
+    end;
+
+    rank32 := ApplyLODRouteToTarget(
+        3, route32, oldLod4, oldLod8, oldLod16, oldLod32, lod32
+    );
+
+    if (rank16 >= 0) and (rank32 >= 0) and (rank32 < rank16) then begin
+        lod32 := lod16;
+        rank32 := rank16;
+    end;
 end;
 
 function LODPresetForRoutes: integer;
