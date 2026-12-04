@@ -1090,7 +1090,7 @@ begin
     frm := TForm.Create(nil);
     try
         frm.Caption := 'FOLIP Extended xEdit Patcher';
-        frm.Width := 760;
+        frm.Width := 840;
         frm.Height := 540;
         frm.Position := poMainFormCenter;
         frm.BorderStyle := bsDialog;
@@ -1104,9 +1104,9 @@ begin
         fImage := TImage.Create(frm);
 		fImage.Picture := picFolip;
 		fImage.Parent := frm;
-        fImage.Width := frm.Width - 64;
+        fImage.Width := 576;
 		fImage.Height := 278;
-		fImage.Left := 26;
+		fImage.Left := (frm.Width - fImage.Width) div 2;
 		fImage.Top := 12;
         fImage.Stretch := True;
 
@@ -1149,9 +1149,9 @@ begin
 
         gbRouting := TGroupBox.Create(gbOptions);
         gbRouting.Parent := gbOptions;
-        gbRouting.Left := 430;
+        gbRouting.Left := 520;
         gbRouting.Top := 18;
-        gbRouting.Width := 280;
+        gbRouting.Width := 270;
         gbRouting.Height := 178;
         gbRouting.Caption := 'Object LOD Routing';
 
@@ -1160,7 +1160,7 @@ begin
         cbLODPreset.Parent := gbRouting;
         cbLODPreset.Left := 72;
         cbLODPreset.Top := 26;
-        cbLODPreset.Width := 190;
+        cbLODPreset.Width := 180;
         cbLODPreset.Style := csDropDownList;
         cbLODPreset.DropDownCount := 7;
         cbLODPreset.Items.Add('Normal');
@@ -1177,7 +1177,7 @@ begin
         cbLOD8Route.Parent := gbRouting;
         cbLOD8Route.Left := 72;
         cbLOD8Route.Top := 58;
-        cbLOD8Route.Width := 190;
+        cbLOD8Route.Width := 180;
         cbLOD8Route.Style := csDropDownList;
         cbLOD8Route.DropDownCount := 7;
         cbLOD8Route.OnChange := LOD8RouteChanged;
@@ -1189,7 +1189,7 @@ begin
         cbLOD16Route.Parent := gbRouting;
         cbLOD16Route.Left := 72;
         cbLOD16Route.Top := 90;
-        cbLOD16Route.Width := 190;
+        cbLOD16Route.Width := 180;
         cbLOD16Route.Style := csDropDownList;
         cbLOD16Route.DropDownCount := 7;
         cbLOD16Route.OnChange := LOD16RouteChanged;
@@ -1201,7 +1201,7 @@ begin
         cbLOD32Route.Parent := gbRouting;
         cbLOD32Route.Left := 72;
         cbLOD32Route.Top := 122;
-        cbLOD32Route.Width := 190;
+        cbLOD32Route.Width := 180;
         cbLOD32Route.Style := csDropDownList;
         cbLOD32Route.DropDownCount := 7;
         cbLOD32Route.OnChange := LOD32RouteChanged;
