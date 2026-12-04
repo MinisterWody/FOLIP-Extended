@@ -245,6 +245,31 @@ def test_clamping_preserves_behavior_and_moves_to_nearest_less_detailed_source()
     assert clamp_route(2, 1, NORMAL, FILL4) == FILL8
 
 
+def test_original_requested_quality_ladder_is_valid_and_reachable():
+    requested = (
+        (REPLACE4, REPLACE4, REPLACE4),
+        (REPLACE4, REPLACE4, REPLACE8),
+        (REPLACE4, REPLACE8, REPLACE8),
+        (REPLACE4, REPLACE8, REPLACE16),
+        (REPLACE4, REPLACE8, FILL16),
+        (REPLACE4, FILL8, FILL16),
+        (FILL4, FILL8, FILL16),
+        (FILL4, FILL8, NORMAL),
+        (FILL4, NORMAL, NORMAL),
+        (NORMAL, NORMAL, NORMAL),
+    )
+
+    reachable = {
+        (r8, r16, r32)
+        for r8 in allowed_routes(1, 0, NORMAL)
+        for r16 in allowed_routes(2, 1, r8)
+        for r32 in allowed_routes(3, 2, r16)
+    }
+
+    assert all(triple_is_valid(*routes) for routes in requested)
+    assert all(routes in reachable for routes in requested)
+
+
 def test_presets_are_all_valid():
     presets = {
         "Normal": (NORMAL, NORMAL, NORMAL),
@@ -268,6 +293,7 @@ def run_all_tests():
     test_exact_number_of_monotonic_route_triples()
     test_cascading_selectors_reach_every_valid_triple_and_no_invalid_triple()
     test_clamping_preserves_behavior_and_moves_to_nearest_less_detailed_source()
+    test_original_requested_quality_ladder_is_valid_and_reachable()
     test_presets_are_all_valid()
 
 
