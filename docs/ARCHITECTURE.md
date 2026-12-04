@@ -3,6 +3,8 @@
 **Status:** working design  
 **Research baseline:** FOLIP 8.1 / `FOLIP-xEdit-Script` commit `df201f044530c8e464b607696ad7d98ed5703a29` (2026-11-22)
 
+> **Configuration update — 2026-12-04:** the fixed-mode UI and `ApplyLODDetailMode` design in this document has been superseded by the generic cascading routing architecture in `ROUTING_UI_DESIGN.md`. The FOLIP integration point, rule-resolution analysis, fake-static behavior, material/TexGen flow, MultiRefLOD boundaries and performance analysis remain applicable.
+
 ## 1. Purpose
 
 FOLIP Extended adds optional object-LOD detail policies to the existing FOLIP xEdit patcher.
@@ -582,7 +584,7 @@ Avoid broad formatting/refactoring of upstream code.
 - Normal mode matches upstream behavior.
 - Force Missing LOD8 matches upstream behavior.
 - Extended +1 passes the fallback matrix.
-- LOD32 is untouched.
+- LOD32 remains untouched in the Normal / Extended +1 presets unless the user explicitly selects a valid LOD32 route.
 - No NIF duplication/renaming is required.
 - No new texture system is introduced.
 - Promoted paths are visible to change detection and material processing.
