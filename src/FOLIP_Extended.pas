@@ -31,7 +31,7 @@ var
 
     iFolipMasterFile, iFolipPluginFile, iCurrentPlugin: IwbFile;
 
-    uiScale, iSleepTime, iLODDetailMode: integer;
+    uiScale, iSleepTime, iLODDetailMode, iLOD8Route, iLOD16Route, iLOD32Route: integer;
 
     sFolipPluginFileName, sFolipAfterGenerationPluginFileName, sEnableParentFormidExclusions, sIgnoredWorldspaces, sIgnoredPlugins, pluginFileNameHere: string;
 
@@ -45,10 +45,36 @@ var
 
     btnRuleOk, btnRuleCancel: TButton;
 
+    cbLODPreset, cbLOD8Route, cbLOD16Route, cbLOD32Route: TComboBox;
+    slLOD8RouteCodes, slLOD16RouteCodes, slLOD32RouteCodes: TStringList;
+    bUpdatingLODRouting: Boolean;
+
 const
+    // Legacy detail-mode IDs retained for settings migration.
     LOD_DETAIL_NORMAL = 0;
     LOD_DETAIL_FORCE8 = 1;
     LOD_DETAIL_EXTENDED1 = 2;
+
+    // Generic route IDs.
+    LOD_ROUTE_NORMAL = 0;
+    LOD_ROUTE_FILL4 = 1;
+    LOD_ROUTE_REPLACE4 = 2;
+    LOD_ROUTE_FILL8 = 3;
+    LOD_ROUTE_REPLACE8 = 4;
+    LOD_ROUTE_FILL16 = 5;
+    LOD_ROUTE_REPLACE16 = 6;
+
+    LOD_ROUTE_BEHAVIOR_NORMAL = 0;
+    LOD_ROUTE_BEHAVIOR_FILL = 1;
+    LOD_ROUTE_BEHAVIOR_REPLACE = 2;
+
+    LOD_PRESET_NORMAL = 0;
+    LOD_PRESET_FORCE8 = 1;
+    LOD_PRESET_FILL_CHAIN = 2;
+    LOD_PRESET_EXTENDED8 = 3;
+    LOD_PRESET_EXTENDED1 = 4;
+    LOD_PRESET_MAXIMUM = 5;
+    LOD_PRESET_CUSTOM = 6;
 
     sFolipMasterFileName = 'FOLIP - Master.esm';
     sFolipFileName = 'FOLIP - New LODs.esp';
@@ -96,58 +122,486 @@ const
 // Main functions and procedures go up immediately below.
 // ----------------------------------------------------
 
-function LODDetailModeName(const mode: integer): string;
+function LODRouteBehavior(const route: integer): integer;
 begin
-    case mode of
-        LOD_DETAIL_FORCE8: Result := 'Force Missing LOD8';
-        LOD_DETAIL_EXTENDED1: Result := 'Extended +1';
-    else
-        Result := 'Normal';
-    end;
-end;
-
-procedure ApplyLODDetailMode(const mode: integer; var lod4, lod8, lod16, lod32: string);
-{
-    Applies FOLIP Extended's LOD assignment policy to already-resolved mesh paths.
-
-    Level 3 / LOD32 is intentionally left unchanged.
-
-    Normal:
-        A B C D -> A B C D
-
-    Force Missing LOD8:
-        A - C D -> A A C D
-
-    Extended +1:
-        A B C D -> A A B D
-        A - C D -> A A A D
-
-    LOD4->LOD8 and LOD8->LOD16 promotion are independent. If LOD8 is missing,
-    LOD16 falls back to the promoted LOD4 source when available.
-}
-var
-    oldLod4, oldLod8: string;
-begin
-    if mode = LOD_DETAIL_NORMAL then Exit;
-
-    oldLod4 := lod4;
-    oldLod8 := lod8;
-
-    if mode = LOD_DETAIL_FORCE8 then begin
-        if (lod8 = '') and (lod4 <> '') then lod8 := lod4;
+    if route = LOD_ROUTE_NORMAL then begin
+        Result := LOD_ROUTE_BEHAVIOR_NORMAL;
         Exit;
     end;
 
-    if mode = LOD_DETAIL_EXTENDED1 then begin
-        // Promote each band independently from the original resolved values.
-        if oldLod4 <> '' then
-            lod8 := oldLod4;
+    if (route mod 2) = 1 then
+        Result := LOD_ROUTE_BEHAVIOR_FILL
+    else
+        Result := LOD_ROUTE_BEHAVIOR_REPLACE;
+end;
 
-        if oldLod8 <> '' then
-            lod16 := oldLod8
-        else if oldLod4 <> '' then
-            lod16 := oldLod4;
+function LODRouteSourceLevel(const route: integer): integer;
+begin
+    if route = LOD_ROUTE_NORMAL then
+        Result := -1
+    else
+        Result := (route - 1) div 2;
+end;
+
+function LODRouteFor(const behavior, sourceLevel: integer): integer;
+begin
+    if behavior = LOD_ROUTE_BEHAVIOR_NORMAL then begin
+        Result := LOD_ROUTE_NORMAL;
+        Exit;
     end;
+
+    if behavior = LOD_ROUTE_BEHAVIOR_FILL then
+        Result := sourceLevel * 2 + 1
+    else
+        Result := sourceLevel * 2 + 2;
+end;
+
+function LODLevelName(const level: integer): string;
+begin
+    case level of
+        0: Result := 'LOD4';
+        1: Result := 'LOD8';
+        2: Result := 'LOD16';
+        3: Result := 'LOD32';
+    else
+        Result := 'LOD?';
+    end;
+end;
+
+function LODRouteName(const route: integer): string;
+var
+    sourceLevel: integer;
+begin
+    if route = LOD_ROUTE_NORMAL then begin
+        Result := 'Normal';
+        Exit;
+    end;
+
+    sourceLevel := LODRouteSourceLevel(route);
+    if LODRouteBehavior(route) = LOD_ROUTE_BEHAVIOR_FILL then
+        Result := 'Use ' + LODLevelName(sourceLevel) + ' if missing'
+    else
+        Result := 'Always use ' + LODLevelName(sourceLevel);
+end;
+
+function LODRouteCompatibleWithTarget(const targetLevel, route: integer): Boolean;
+var
+    sourceLevel: integer;
+begin
+    if route = LOD_ROUTE_NORMAL then begin
+        Result := True;
+        Exit;
+    end;
+
+    sourceLevel := LODRouteSourceLevel(route);
+    Result := (sourceLevel >= 0) and (sourceLevel < targetLevel);
+end;
+
+function LODStateHasLevel(const state, level: integer): Boolean;
+begin
+    case level of
+        0: Result := (state mod 2) = 1;
+        1: Result := ((state div 2) mod 2) = 1;
+        2: Result := ((state div 4) mod 2) = 1;
+        3: Result := ((state div 8) mod 2) = 1;
+    else
+        Result := False;
+    end;
+end;
+
+function LODFallbackSourceRankForState(const state, requestedSource: integer): integer;
+var
+    sourceLevel: integer;
+begin
+    Result := -1;
+    sourceLevel := requestedSource;
+
+    while sourceLevel >= 0 do begin
+        if LODStateHasLevel(state, sourceLevel) then begin
+            Result := sourceLevel;
+            Exit;
+        end;
+        sourceLevel := sourceLevel - 1;
+    end;
+end;
+
+function ResolveLODRouteRankForState(const state, targetLevel, route: integer): integer;
+var
+    ownRank, sourceRank: integer;
+begin
+    if LODStateHasLevel(state, targetLevel) then
+        ownRank := targetLevel
+    else
+        ownRank := -1;
+
+    if route = LOD_ROUTE_NORMAL then begin
+        Result := ownRank;
+        Exit;
+    end;
+
+    sourceRank := LODFallbackSourceRankForState(state, LODRouteSourceLevel(route));
+
+    if LODRouteBehavior(route) = LOD_ROUTE_BEHAVIOR_FILL then begin
+        if ownRank >= 0 then
+            Result := ownRank
+        else
+            Result := sourceRank;
+    end
+    else begin
+        if sourceRank >= 0 then
+            Result := sourceRank
+        else
+            Result := ownRank;
+    end;
+end;
+
+function LODRoutePairIsMonotonic(const nearTarget, nearRoute, farTarget, farRoute: integer): Boolean;
+var
+    state, nearRank, farRank: integer;
+begin
+    Result := False;
+
+    if not LODRouteCompatibleWithTarget(nearTarget, nearRoute) then Exit;
+    if not LODRouteCompatibleWithTarget(farTarget, farRoute) then Exit;
+
+    for state := 0 to 15 do begin
+        nearRank := ResolveLODRouteRankForState(state, nearTarget, nearRoute);
+        farRank := ResolveLODRouteRankForState(state, farTarget, farRoute);
+
+        // A farther band may be equal or less detailed, but never more detailed.
+        if (nearRank >= 0) and (farRank >= 0) and (farRank < nearRank) then Exit;
+    end;
+
+    Result := True;
+end;
+
+function BestValidLODRoute(const targetLevel, previousTarget, previousRoute, desiredRoute: integer): integer;
+var
+    behavior, sourceLevel, candidate: integer;
+begin
+    if LODRouteCompatibleWithTarget(targetLevel, desiredRoute)
+        and LODRoutePairIsMonotonic(previousTarget, previousRoute, targetLevel, desiredRoute) then begin
+        Result := desiredRoute;
+        Exit;
+    end;
+
+    behavior := LODRouteBehavior(desiredRoute);
+    sourceLevel := LODRouteSourceLevel(desiredRoute);
+
+    // Keep the same Fill/Replace behavior and move toward less detailed sources.
+    if behavior <> LOD_ROUTE_BEHAVIOR_NORMAL then begin
+        sourceLevel := sourceLevel + 1;
+        while sourceLevel < targetLevel do begin
+            candidate := LODRouteFor(behavior, sourceLevel);
+            if LODRoutePairIsMonotonic(previousTarget, previousRoute, targetLevel, candidate) then begin
+                Result := candidate;
+                Exit;
+            end;
+            sourceLevel := sourceLevel + 1;
+        end;
+    end;
+
+    Result := LOD_ROUTE_NORMAL;
+end;
+
+procedure NormalizeLODRoutes;
+begin
+    iLOD8Route := BestValidLODRoute(1, 0, LOD_ROUTE_NORMAL, iLOD8Route);
+    iLOD16Route := BestValidLODRoute(2, 1, iLOD8Route, iLOD16Route);
+    iLOD32Route := BestValidLODRoute(3, 2, iLOD16Route, iLOD32Route);
+end;
+
+function OriginalLODSourceForRoute(
+    const route: integer;
+    const oldLod4, oldLod8, oldLod16, oldLod32: string
+): string;
+var
+    sourceLevel: integer;
+begin
+    Result := '';
+    if route = LOD_ROUTE_NORMAL then Exit;
+
+    sourceLevel := LODRouteSourceLevel(route);
+    while sourceLevel >= 0 do begin
+        case sourceLevel of
+            0: Result := oldLod4;
+            1: Result := oldLod8;
+            2: Result := oldLod16;
+            3: Result := oldLod32;
+        end;
+
+        if Result <> '' then Exit;
+        sourceLevel := sourceLevel - 1;
+    end;
+end;
+
+procedure ApplyLODRouteToTarget(
+    const route: integer;
+    const oldLod4, oldLod8, oldLod16, oldLod32: string;
+    var targetValue: string
+);
+var
+    sourceValue: string;
+begin
+    if route = LOD_ROUTE_NORMAL then Exit;
+
+    sourceValue := OriginalLODSourceForRoute(route, oldLod4, oldLod8, oldLod16, oldLod32);
+
+    if LODRouteBehavior(route) = LOD_ROUTE_BEHAVIOR_FILL then begin
+        if (targetValue = '') and (sourceValue <> '') then
+            targetValue := sourceValue;
+    end
+    else if sourceValue <> '' then
+        targetValue := sourceValue;
+end;
+
+procedure ApplyLODRouting(
+    const route8, route16, route32: integer;
+    var lod4, lod8, lod16, lod32: string
+);
+var
+    oldLod4, oldLod8, oldLod16, oldLod32: string;
+begin
+    oldLod4 := lod4;
+    oldLod8 := lod8;
+    oldLod16 := lod16;
+    oldLod32 := lod32;
+
+    ApplyLODRouteToTarget(route8, oldLod4, oldLod8, oldLod16, oldLod32, lod8);
+    ApplyLODRouteToTarget(route16, oldLod4, oldLod8, oldLod16, oldLod32, lod16);
+    ApplyLODRouteToTarget(route32, oldLod4, oldLod8, oldLod16, oldLod32, lod32);
+end;
+
+function LODPresetForRoutes: integer;
+begin
+    if (iLOD8Route = LOD_ROUTE_NORMAL)
+        and (iLOD16Route = LOD_ROUTE_NORMAL)
+        and (iLOD32Route = LOD_ROUTE_NORMAL) then
+        Result := LOD_PRESET_NORMAL
+    else if (iLOD8Route = LOD_ROUTE_FILL4)
+        and (iLOD16Route = LOD_ROUTE_NORMAL)
+        and (iLOD32Route = LOD_ROUTE_NORMAL) then
+        Result := LOD_PRESET_FORCE8
+    else if (iLOD8Route = LOD_ROUTE_FILL4)
+        and (iLOD16Route = LOD_ROUTE_FILL8)
+        and (iLOD32Route = LOD_ROUTE_FILL16) then
+        Result := LOD_PRESET_FILL_CHAIN
+    else if (iLOD8Route = LOD_ROUTE_REPLACE4)
+        and (iLOD16Route = LOD_ROUTE_NORMAL)
+        and (iLOD32Route = LOD_ROUTE_NORMAL) then
+        Result := LOD_PRESET_EXTENDED8
+    else if (iLOD8Route = LOD_ROUTE_REPLACE4)
+        and (iLOD16Route = LOD_ROUTE_REPLACE8)
+        and (iLOD32Route = LOD_ROUTE_NORMAL) then
+        Result := LOD_PRESET_EXTENDED1
+    else if (iLOD8Route = LOD_ROUTE_REPLACE4)
+        and (iLOD16Route = LOD_ROUTE_REPLACE4)
+        and (iLOD32Route = LOD_ROUTE_REPLACE4) then
+        Result := LOD_PRESET_MAXIMUM
+    else
+        Result := LOD_PRESET_CUSTOM;
+end;
+
+procedure ApplyLODPreset(const preset: integer);
+begin
+    case preset of
+        LOD_PRESET_NORMAL:
+            begin
+                iLOD8Route := LOD_ROUTE_NORMAL;
+                iLOD16Route := LOD_ROUTE_NORMAL;
+                iLOD32Route := LOD_ROUTE_NORMAL;
+            end;
+        LOD_PRESET_FORCE8:
+            begin
+                iLOD8Route := LOD_ROUTE_FILL4;
+                iLOD16Route := LOD_ROUTE_NORMAL;
+                iLOD32Route := LOD_ROUTE_NORMAL;
+            end;
+        LOD_PRESET_FILL_CHAIN:
+            begin
+                iLOD8Route := LOD_ROUTE_FILL4;
+                iLOD16Route := LOD_ROUTE_FILL8;
+                iLOD32Route := LOD_ROUTE_FILL16;
+            end;
+        LOD_PRESET_EXTENDED8:
+            begin
+                iLOD8Route := LOD_ROUTE_REPLACE4;
+                iLOD16Route := LOD_ROUTE_NORMAL;
+                iLOD32Route := LOD_ROUTE_NORMAL;
+            end;
+        LOD_PRESET_EXTENDED1:
+            begin
+                iLOD8Route := LOD_ROUTE_REPLACE4;
+                iLOD16Route := LOD_ROUTE_REPLACE8;
+                iLOD32Route := LOD_ROUTE_NORMAL;
+            end;
+        LOD_PRESET_MAXIMUM:
+            begin
+                iLOD8Route := LOD_ROUTE_REPLACE4;
+                iLOD16Route := LOD_ROUTE_REPLACE4;
+                iLOD32Route := LOD_ROUTE_REPLACE4;
+            end;
+    end;
+
+    NormalizeLODRoutes;
+end;
+
+function LegacyLODDetailModeForRoutes: integer;
+var
+    preset: integer;
+begin
+    preset := LODPresetForRoutes;
+    case preset of
+        LOD_PRESET_FORCE8: Result := LOD_DETAIL_FORCE8;
+        LOD_PRESET_EXTENDED1: Result := LOD_DETAIL_EXTENDED1;
+    else
+        Result := LOD_DETAIL_NORMAL;
+    end;
+end;
+
+procedure AddLODRouteOption(
+    combo: TComboBox;
+    codes: TStringList;
+    const targetLevel, previousTarget, previousRoute, route: integer
+);
+begin
+    if not LODRouteCompatibleWithTarget(targetLevel, route) then Exit;
+    if not LODRoutePairIsMonotonic(previousTarget, previousRoute, targetLevel, route) then Exit;
+
+    combo.Items.Add(LODRouteName(route));
+    codes.Add(IntToStr(route));
+end;
+
+function SelectedLODRoute(combo: TComboBox; codes: TStringList; const fallbackRoute: integer): integer;
+begin
+    Result := fallbackRoute;
+    if combo.ItemIndex < 0 then Exit;
+    if combo.ItemIndex >= codes.Count then Exit;
+    Result := StrToInt(codes[combo.ItemIndex]);
+end;
+
+procedure PopulateLODRouteCombo(
+    combo: TComboBox;
+    codes: TStringList;
+    const targetLevel, previousTarget, previousRoute, desiredRoute: integer
+);
+var
+    sourceLevel, selectedRoute, index: integer;
+begin
+    selectedRoute := BestValidLODRoute(targetLevel, previousTarget, previousRoute, desiredRoute);
+
+    combo.Items.BeginUpdate;
+    try
+        combo.Items.Clear;
+        codes.Clear;
+
+        AddLODRouteOption(combo, codes, targetLevel, previousTarget, previousRoute, LOD_ROUTE_NORMAL);
+
+        // Show nearest source first, then progressively more detailed sources.
+        sourceLevel := targetLevel - 1;
+        while sourceLevel >= 0 do begin
+            AddLODRouteOption(combo, codes, targetLevel, previousTarget, previousRoute,
+                LODRouteFor(LOD_ROUTE_BEHAVIOR_FILL, sourceLevel));
+            AddLODRouteOption(combo, codes, targetLevel, previousTarget, previousRoute,
+                LODRouteFor(LOD_ROUTE_BEHAVIOR_REPLACE, sourceLevel));
+            sourceLevel := sourceLevel - 1;
+        end;
+
+        index := codes.IndexOf(IntToStr(selectedRoute));
+        if index < 0 then index := 0;
+        combo.ItemIndex := index;
+    finally
+        combo.Items.EndUpdate;
+    end;
+end;
+
+procedure UpdateLODPresetSelection;
+begin
+    if cbLODPreset <> nil then
+        cbLODPreset.ItemIndex := LODPresetForRoutes;
+end;
+
+procedure RefreshAllLODRoutingControls;
+begin
+    bUpdatingLODRouting := True;
+    try
+        NormalizeLODRoutes;
+
+        PopulateLODRouteCombo(cbLOD8Route, slLOD8RouteCodes, 1, 0, LOD_ROUTE_NORMAL, iLOD8Route);
+        iLOD8Route := SelectedLODRoute(cbLOD8Route, slLOD8RouteCodes, LOD_ROUTE_NORMAL);
+
+        PopulateLODRouteCombo(cbLOD16Route, slLOD16RouteCodes, 2, 1, iLOD8Route, iLOD16Route);
+        iLOD16Route := SelectedLODRoute(cbLOD16Route, slLOD16RouteCodes, LOD_ROUTE_NORMAL);
+
+        PopulateLODRouteCombo(cbLOD32Route, slLOD32RouteCodes, 3, 2, iLOD16Route, iLOD32Route);
+        iLOD32Route := SelectedLODRoute(cbLOD32Route, slLOD32RouteCodes, LOD_ROUTE_NORMAL);
+
+        UpdateLODPresetSelection;
+    finally
+        bUpdatingLODRouting := False;
+    end;
+end;
+
+procedure LOD8RouteChanged(Sender: TObject);
+begin
+    if bUpdatingLODRouting then Exit;
+
+    iLOD8Route := SelectedLODRoute(cbLOD8Route, slLOD8RouteCodes, LOD_ROUTE_NORMAL);
+
+    bUpdatingLODRouting := True;
+    try
+        iLOD16Route := BestValidLODRoute(2, 1, iLOD8Route, iLOD16Route);
+        PopulateLODRouteCombo(cbLOD16Route, slLOD16RouteCodes, 2, 1, iLOD8Route, iLOD16Route);
+        iLOD16Route := SelectedLODRoute(cbLOD16Route, slLOD16RouteCodes, LOD_ROUTE_NORMAL);
+
+        iLOD32Route := BestValidLODRoute(3, 2, iLOD16Route, iLOD32Route);
+        PopulateLODRouteCombo(cbLOD32Route, slLOD32RouteCodes, 3, 2, iLOD16Route, iLOD32Route);
+        iLOD32Route := SelectedLODRoute(cbLOD32Route, slLOD32RouteCodes, LOD_ROUTE_NORMAL);
+
+        UpdateLODPresetSelection;
+    finally
+        bUpdatingLODRouting := False;
+    end;
+end;
+
+procedure LOD16RouteChanged(Sender: TObject);
+begin
+    if bUpdatingLODRouting then Exit;
+
+    iLOD16Route := SelectedLODRoute(cbLOD16Route, slLOD16RouteCodes, LOD_ROUTE_NORMAL);
+
+    bUpdatingLODRouting := True;
+    try
+        iLOD32Route := BestValidLODRoute(3, 2, iLOD16Route, iLOD32Route);
+        PopulateLODRouteCombo(cbLOD32Route, slLOD32RouteCodes, 3, 2, iLOD16Route, iLOD32Route);
+        iLOD32Route := SelectedLODRoute(cbLOD32Route, slLOD32RouteCodes, LOD_ROUTE_NORMAL);
+        UpdateLODPresetSelection;
+    finally
+        bUpdatingLODRouting := False;
+    end;
+end;
+
+procedure LOD32RouteChanged(Sender: TObject);
+begin
+    if bUpdatingLODRouting then Exit;
+
+    iLOD32Route := SelectedLODRoute(cbLOD32Route, slLOD32RouteCodes, LOD_ROUTE_NORMAL);
+
+    bUpdatingLODRouting := True;
+    try
+        UpdateLODPresetSelection;
+    finally
+        bUpdatingLODRouting := False;
+    end;
+end;
+
+procedure LODPresetChanged(Sender: TObject);
+begin
+    if bUpdatingLODRouting then Exit;
+    if cbLODPreset.ItemIndex = LOD_PRESET_CUSTOM then Exit;
+
+    ApplyLODPreset(cbLODPreset.ItemIndex);
+    RefreshAllLODRoutingControls;
 end;
 
 function Initialize:integer;
@@ -258,15 +712,47 @@ begin
             try
                 bFakeStatics := StrToBool(Fallback(joUserSettings.S['FakeStatics'], 'True'));
                 bForceLOD8 := StrToBool(Fallback(joUserSettings.S['ForceLOD8'], 'False'));
-                iLODDetailMode := StrToInt(Fallback(joUserSettings.S['LODDetailMode'], '-1'));
-                if iLODDetailMode = -1 then begin
-                    if bForceLOD8 then
-                        iLODDetailMode := LOD_DETAIL_FORCE8
+
+                // Prefer the new generic routing settings when present.
+                if joUserSettings.S['LOD8Route'] <> '' then begin
+                    iLOD8Route := StrToInt(Fallback(joUserSettings.S['LOD8Route'], '0'));
+                    iLOD16Route := StrToInt(Fallback(joUserSettings.S['LOD16Route'], '0'));
+                    iLOD32Route := StrToInt(Fallback(joUserSettings.S['LOD32Route'], '0'));
+                end
+                else begin
+                    // Migrate old FOLIP Extended mode settings and upstream ForceLOD8.
+                    iLODDetailMode := StrToInt(Fallback(joUserSettings.S['LODDetailMode'], '-1'));
+                    if iLODDetailMode = -1 then begin
+                        if bForceLOD8 then
+                            iLODDetailMode := LOD_DETAIL_FORCE8
+                        else
+                            iLODDetailMode := LOD_DETAIL_NORMAL;
+                    end;
+
+                    case iLODDetailMode of
+                        LOD_DETAIL_FORCE8:
+                            begin
+                                iLOD8Route := LOD_ROUTE_FILL4;
+                                iLOD16Route := LOD_ROUTE_NORMAL;
+                                iLOD32Route := LOD_ROUTE_NORMAL;
+                            end;
+                        LOD_DETAIL_EXTENDED1:
+                            begin
+                                iLOD8Route := LOD_ROUTE_REPLACE4;
+                                iLOD16Route := LOD_ROUTE_REPLACE8;
+                                iLOD32Route := LOD_ROUTE_NORMAL;
+                            end;
                     else
-                        iLODDetailMode := LOD_DETAIL_NORMAL;
+                        begin
+                            iLOD8Route := LOD_ROUTE_NORMAL;
+                            iLOD16Route := LOD_ROUTE_NORMAL;
+                            iLOD32Route := LOD_ROUTE_NORMAL;
+                        end;
+                    end;
                 end;
-                if (iLODDetailMode < LOD_DETAIL_NORMAL) or (iLODDetailMode > LOD_DETAIL_EXTENDED1) then
-                    iLODDetailMode := LOD_DETAIL_NORMAL;
+
+                NormalizeLODRoutes;
+                iLODDetailMode := LegacyLODDetailModeForRoutes;
                 bForceLOD8 := iLODDetailMode = LOD_DETAIL_FORCE8;
                 bIgnoreNoLOD := StrToBool(joUserSettings.S['IgnoreNoLOD']);
                 bMakeMissingMaterials := StrToBool(Fallback(joUserSettings.S['MakeMissingMaterials'], 'True'));
@@ -297,6 +783,9 @@ begin
             bFakeStatics := True;
             bForceLOD8 := False;
             iLODDetailMode := LOD_DETAIL_NORMAL;
+            iLOD8Route := LOD_ROUTE_NORMAL;
+            iLOD16Route := LOD_ROUTE_NORMAL;
+            iLOD32Route := LOD_ROUTE_NORMAL;
             bIgnoreNoLOD := False;
 
             bMakeMissingMaterials := True;
@@ -414,7 +903,17 @@ begin
         //Save user settings
         AddMessage('Saving user settings to ' + wbDataPath + sUserSettingsFileName);
         joUserSettings.S['FakeStatics'] := BoolToStr(bFakeStatics);
+
+        NormalizeLODRoutes;
+        iLODDetailMode := LegacyLODDetailModeForRoutes;
         bForceLOD8 := iLODDetailMode = LOD_DETAIL_FORCE8;
+
+        // New generic routing settings.
+        joUserSettings.S['LOD8Route'] := IntToStr(iLOD8Route);
+        joUserSettings.S['LOD16Route'] := IntToStr(iLOD16Route);
+        joUserSettings.S['LOD32Route'] := IntToStr(iLOD32Route);
+
+        // Legacy compatibility keys.
         joUserSettings.S['ForceLOD8'] := BoolToStr(bForceLOD8);
         joUserSettings.S['LODDetailMode'] := IntToStr(iLODDetailMode);
         joUserSettings.S['IgnoreNoLOD'] := BoolToStr(bIgnoreNoLOD);
@@ -580,15 +1079,18 @@ var
     pnl: TPanel;
     picFolip: TPicture;
     fImage: TImage;
-    gbOptions: TGroupBox;
-    cbLODDetailMode: TComboBox;
+    gbOptions, gbRouting: TGroupBox;
     chkFakeStatics, chkIgnoreNoLOD, chkReportNonLODMaterials, chkReportUVs, chkMakeMissingMaterials,
     chkReportMissingLOD, chkRespectEnableMarkers, chkDeepScan, chkForceRasterize: TCheckBox;
 begin
+    slLOD8RouteCodes := TStringList.Create;
+    slLOD16RouteCodes := TStringList.Create;
+    slLOD32RouteCodes := TStringList.Create;
+
     frm := TForm.Create(nil);
     try
         frm.Caption := 'FOLIP Extended xEdit Patcher';
-        frm.Width := 640;
+        frm.Width := 760;
         frm.Height := 540;
         frm.Position := poMainFormCenter;
         frm.BorderStyle := bsDialog;
@@ -602,7 +1104,7 @@ begin
         fImage := TImage.Create(frm);
 		fImage.Picture := picFolip;
 		fImage.Parent := frm;
-        fImage.Width := 576;
+        fImage.Width := frm.Width - 64;
 		fImage.Height := 278;
 		fImage.Left := 26;
 		fImage.Top := 12;
@@ -614,7 +1116,7 @@ begin
         gbOptions.Top := fImage.Top + fImage.Height + 24;
         gbOptions.Width := frm.Width - 30;
         gbOptions.Caption := 'FOLIP Extended';
-        gbOptions.Height := 164;
+        gbOptions.Height := 214;
 
         btnRuleEditor := TButton.Create(frm);
         btnRuleEditor.Parent := frm;
@@ -636,7 +1138,7 @@ begin
 
         chkFakeStatics := TCheckBox.Create(gbOptions);
         chkFakeStatics.Parent := gbOptions;
-        chkFakeStatics.Left := edPluginName.Left + edPluginName.Width + 16;
+        chkFakeStatics.Left := 300;
         chkFakeStatics.Top := 32;
         chkFakeStatics.Width := 120;
         chkFakeStatics.Caption := 'Create Fake Statics';
@@ -645,23 +1147,66 @@ begin
             + #13#10 + 'invisible static reference duplicates with LOD attached.';
         chkFakeStatics.ShowHint := True;
 
-        CreateLabel(gbOptions, chkFakeStatics.Left + chkFakeStatics.Width + 6, chkFakeStatics.Top + 4, 'LOD:');
+        gbRouting := TGroupBox.Create(gbOptions);
+        gbRouting.Parent := gbOptions;
+        gbRouting.Left := 430;
+        gbRouting.Top := 18;
+        gbRouting.Width := 280;
+        gbRouting.Height := 178;
+        gbRouting.Caption := 'Object LOD Routing';
 
-        cbLODDetailMode := TComboBox.Create(gbOptions);
-        cbLODDetailMode.Parent := gbOptions;
-        cbLODDetailMode.Left := chkFakeStatics.Left + chkFakeStatics.Width + 52;
-        cbLODDetailMode.Top := chkFakeStatics.Top - 2;
-        cbLODDetailMode.Width := 128;
-        cbLODDetailMode.Style := csDropDownList;
-        cbLODDetailMode.DropDownCount := 3;
-        cbLODDetailMode.Items.Add('Normal');
-        cbLODDetailMode.Items.Add('Force Missing LOD8');
-        cbLODDetailMode.Items.Add('Extended +1');
-        cbLODDetailMode.Hint := 'Normal keeps upstream FOLIP LOD assignments.'
-            + #13#10 + 'Force Missing LOD8 preserves FOLIP''s existing Force LOD8 behavior.'
-            + #13#10 + 'Extended +1 uses resolved LOD4 at LOD8 and the original LOD8 at LOD16.'
-            + #13#10 + 'Extended +1 increases distant geometry cost and requires object LOD regeneration.';
-        cbLODDetailMode.ShowHint := True;
+        CreateLabel(gbRouting, 12, 30, 'Preset:');
+        cbLODPreset := TComboBox.Create(gbRouting);
+        cbLODPreset.Parent := gbRouting;
+        cbLODPreset.Left := 72;
+        cbLODPreset.Top := 26;
+        cbLODPreset.Width := 190;
+        cbLODPreset.Style := csDropDownList;
+        cbLODPreset.DropDownCount := 7;
+        cbLODPreset.Items.Add('Normal');
+        cbLODPreset.Items.Add('Force Missing LOD8');
+        cbLODPreset.Items.Add('Fill Missing Chain');
+        cbLODPreset.Items.Add('Extended LOD8');
+        cbLODPreset.Items.Add('Extended +1');
+        cbLODPreset.Items.Add('Maximum Detail');
+        cbLODPreset.Items.Add('Custom');
+        cbLODPreset.OnChange := LODPresetChanged;
+
+        CreateLabel(gbRouting, 12, 62, 'LOD8:');
+        cbLOD8Route := TComboBox.Create(gbRouting);
+        cbLOD8Route.Parent := gbRouting;
+        cbLOD8Route.Left := 72;
+        cbLOD8Route.Top := 58;
+        cbLOD8Route.Width := 190;
+        cbLOD8Route.Style := csDropDownList;
+        cbLOD8Route.DropDownCount := 7;
+        cbLOD8Route.OnChange := LOD8RouteChanged;
+        cbLOD8Route.Hint := 'Controls which original resolved LOD source is used at LOD8.';
+        cbLOD8Route.ShowHint := True;
+
+        CreateLabel(gbRouting, 12, 94, 'LOD16:');
+        cbLOD16Route := TComboBox.Create(gbRouting);
+        cbLOD16Route.Parent := gbRouting;
+        cbLOD16Route.Left := 72;
+        cbLOD16Route.Top := 90;
+        cbLOD16Route.Width := 190;
+        cbLOD16Route.Style := csDropDownList;
+        cbLOD16Route.DropDownCount := 7;
+        cbLOD16Route.OnChange := LOD16RouteChanged;
+        cbLOD16Route.Hint := 'Only routes that remain consistent with the selected LOD8 policy are shown.';
+        cbLOD16Route.ShowHint := True;
+
+        CreateLabel(gbRouting, 12, 126, 'LOD32:');
+        cbLOD32Route := TComboBox.Create(gbRouting);
+        cbLOD32Route.Parent := gbRouting;
+        cbLOD32Route.Left := 72;
+        cbLOD32Route.Top := 122;
+        cbLOD32Route.Width := 190;
+        cbLOD32Route.Style := csDropDownList;
+        cbLOD32Route.DropDownCount := 7;
+        cbLOD32Route.OnChange := LOD32RouteChanged;
+        cbLOD32Route.Hint := 'Only routes that remain consistent with the selected LOD16 policy are shown.';
+        cbLOD32Route.ShowHint := True;
 
         edSleepTime := TEdit.Create(gbOptions);
         edSleepTime.Parent := gbOptions;
@@ -679,7 +1224,7 @@ begin
         chkRespectEnableMarkers := TCheckBox.Create(gbOptions);
         chkRespectEnableMarkers.Parent := gbOptions;
         chkRespectEnableMarkers.Left := chkFakeStatics.Left;
-        chkRespectEnableMarkers.Top := cbLODDetailMode.Top + 30;
+        chkRespectEnableMarkers.Top := chkFakeStatics.Top + 30;
         chkRespectEnableMarkers.Width := 200;
         chkRespectEnableMarkers.Caption := 'Respect Enable Parents';
         chkRespectEnableMarkers.Hint := 'Adds LOD Respects State Flag to relevant'
@@ -689,8 +1234,8 @@ begin
 
         chkIgnoreNoLOD := TCheckBox.Create(gbOptions);
         chkIgnoreNoLOD.Parent := gbOptions;
-        chkIgnoreNoLOD.Left := chkFakeStatics.Left + chkFakeStatics.Width + 32;
-        chkIgnoreNoLOD.Top := chkRespectEnableMarkers.Top;
+        chkIgnoreNoLOD.Left := chkFakeStatics.Left;
+        chkIgnoreNoLOD.Top := chkRespectEnableMarkers.Top + 30;
         chkIgnoreNoLOD.Width := 150;
         chkIgnoreNoLOD.Caption := 'Ignore NoLOD EditorIDs';
         chkIgnoreNoLOD.Hint := 'If the editor id ends in NoLOD, normal operation,'
@@ -701,7 +1246,7 @@ begin
         chkReportNonLODMaterials := TCheckBox.Create(gbOptions);
         chkReportNonLODMaterials.Parent := gbOptions;
         chkReportNonLODMaterials.Left := 16;
-        chkReportNonLODMaterials.Top := chkRespectEnableMarkers.Top + 30;
+        chkReportNonLODMaterials.Top := 102;
         chkReportNonLODMaterials.Width := 120;
         chkReportNonLODMaterials.Caption := 'Report Materials';
         chkReportNonLODMaterials.Hint := 'Adds various warnings for debugging LOD materials.';
@@ -742,8 +1287,8 @@ begin
 
         chkMakeMissingMaterials := TCheckBox.Create(gbOptions);
         chkMakeMissingMaterials.Parent := gbOptions;
-        chkMakeMissingMaterials.Left := chkFakeStatics.Left;
-        chkMakeMissingMaterials.Top := chkReportUVs.Top;
+        chkMakeMissingMaterials.Left := 16;
+        chkMakeMissingMaterials.Top := chkDeepScan.Top + 30;
         chkMakeMissingMaterials.Width := 200;
         chkMakeMissingMaterials.Caption := 'Auto Generate Missing Materials';
         chkMakeMissingMaterials.Hint := 'Missing LOD materials will be'
@@ -752,8 +1297,8 @@ begin
 
         chkReportMissingLOD := TCheckBox.Create(gbOptions);
         chkReportMissingLOD.Parent := gbOptions;
-        chkReportMissingLOD.Left := chkFakeStatics.Left;
-        chkReportMissingLOD.Top := chkMakeMissingMaterials.Top + 30;
+        chkReportMissingLOD.Left := 230;
+        chkReportMissingLOD.Top := chkMakeMissingMaterials.Top;
         chkReportMissingLOD.Width := 200;
         chkReportMissingLOD.Caption := 'Report Large Objects without LOD';
         chkReportMissingLOD.Hint := 'Adds messages about large objects'
@@ -791,7 +1336,7 @@ begin
         edPluginName.Text := sFolipPluginFileName;
         edSleepTime.Text := IntToStr(iSleepTime);
         chkFakeStatics.Checked := bFakeStatics;
-        cbLODDetailMode.ItemIndex := iLODDetailMode;
+        RefreshAllLODRoutingControls;
         chkIgnoreNoLOD.Checked := bIgnoreNoLOD;
         chkReportNonLODMaterials.Checked := bReportNonLODMaterials;
         chkReportUVs.Checked := bReportUVs;
@@ -810,8 +1355,11 @@ begin
         sFolipPluginFileName := edPluginName.Text;
         iSleepTime := StrToInt(edSleepTime.Text);
         bFakeStatics := chkFakeStatics.Checked;
-        iLODDetailMode := cbLODDetailMode.ItemIndex;
-        if iLODDetailMode < 0 then iLODDetailMode := LOD_DETAIL_NORMAL;
+        iLOD8Route := SelectedLODRoute(cbLOD8Route, slLOD8RouteCodes, LOD_ROUTE_NORMAL);
+        iLOD16Route := SelectedLODRoute(cbLOD16Route, slLOD16RouteCodes, LOD_ROUTE_NORMAL);
+        iLOD32Route := SelectedLODRoute(cbLOD32Route, slLOD32RouteCodes, LOD_ROUTE_NORMAL);
+        NormalizeLODRoutes;
+        iLODDetailMode := LegacyLODDetailModeForRoutes;
         bForceLOD8 := iLODDetailMode = LOD_DETAIL_FORCE8;
         bIgnoreNoLOD := chkIgnoreNoLOD.Checked;
         bReportNonLODMaterials := chkReportNonLODMaterials.Checked;
@@ -822,10 +1370,19 @@ begin
         bDeepScan := chkDeepScan.Checked;
         bForceRasterize := chkForceRasterize.Checked;
 
-        AddMessage('FOLIP Extended LOD Detail Mode: ' + LODDetailModeName(iLODDetailMode));
+        AddMessage('FOLIP Extended LOD Routing: LOD8=' + LODRouteName(iLOD8Route)
+            + ', LOD16=' + LODRouteName(iLOD16Route)
+            + ', LOD32=' + LODRouteName(iLOD32Route));
 
     finally
         frm.Free;
+        slLOD8RouteCodes.Free;
+        slLOD16RouteCodes.Free;
+        slLOD32RouteCodes.Free;
+        cbLODPreset := nil;
+        cbLOD8Route := nil;
+        cbLOD16Route := nil;
+        cbLOD32Route := nil;
     end;
 end;
 
@@ -4925,8 +5482,8 @@ begin
         end;
     end;
 
-    // FOLIP Extended: transform the fully resolved LOD paths once, centrally.
-    ApplyLODDetailMode(iLODDetailMode, lod4, lod8, lod16, lod32);
+    // FOLIP Extended: route the fully resolved original LOD paths once, centrally.
+    ApplyLODRouting(iLOD8Route, iLOD16Route, iLOD32Route, lod4, lod8, lod16, lod32);
 
     if lod4 <> olod4 then hasChanged := True
     else if lod8 <> olod8 then hasChanged := True
